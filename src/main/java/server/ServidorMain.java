@@ -5,48 +5,32 @@ import util.ConexaoH2;
 import java.rmi.registry.LocateRegistry;
 import java.rmi.registry.Registry;
 
-/**
- * Ponto de partida do servidor: prepara o banco, cria o objeto remoto e o publica no RMI Registry.
- *
- * Uso:
- *   - na mesma máquina:        executar sem argumentos;
- *   - em duas máquinas (rede): passar o IP do servidor como 1º argumento, por exemplo 192.168.0.10
- *     (IntelliJ: Run > Edit Configurations > Program arguments).
- */
 public class ServidorMain {
 
-    /** Porta do RMI Registry (padrão do RMI) — figura 1 do relatório. */
-    public static final int PORTA_REGISTRY = 1099;
+    public static final int PORTA_REGISTRY = 1099; // Porta do RMI Registry
 
-    /** Nome sob o qual o objeto remoto fica registrado; o cliente usa o mesmo nome no lookup. */
     public static final String NOME_SERVICO = "QuizRemote";
 
-    // O Registry e o objeto remoto precisam de uma referência forte: sem ela o coletor de lixo
-    // poderia descartá-los, e o servidor pararia de responder sem nenhum erro.
+    /**
+     * Manter os objetos vivos para o coletor de lixo não descarta e o servidor não parar
+     * */
     private static Registry registry;
     private static QuizRemoteImpl quiz;
 
     public static void main(String[] args) {
         try {
-            // 1) IP que será embutido no stub entregue aos clientes. Precisa ser definido ANTES
-            //    de exportar qualquer objeto remoto (o Registry e o QuizRemoteImpl). Sem isso, em
-            //    duas máquinas, o stub pode apontar para 127.0.0.1 e o cliente não conecta.
+
             if (args.length > 0) {
+                //Define o IP que será embutido no stub entregue aos clientes. Só é usado se passar o IP como argumento (cenário de duas máquinas).
                 System.setProperty("java.rmi.server.hostname", args[0]);
             }
 
-            // 1b) Tempo máximo que o servidor espera a resposta de um cliente numa chamada de callback.
-            //     Sem isso, um cliente travado ou com a rede caída prenderia os avisos da partida por muito tempo.
-            System.setProperty("sun.rmi.transport.tcp.responseTimeout", "5000");
+            System.setProperty("sun.rmi.transport.tcp.responseTimeout", "5000"); // Limita a  s a espera por reposta de um cliente numa chamada de callback
+            ConexaoH2.inicializarBanco(); // Cria a popula o banco.
 
-            // 2) Banco primeiro: o PartidaService (criado dentro do QuizRemoteImpl) já usa o banco
-            ConexaoH2.inicializarBanco();
+            quiz = new QuizRemoteImpl(); // criação do objeto remoto (porta 1100)
 
-            // 3) Cria o objeto remoto; ele é exportado na porta 1100
-            quiz = new QuizRemoteImpl();
-
-            // 4) Cria o Registry na porta 1099 e registra o objeto (bind) para os clientes encontrarem
-            registry = LocateRegistry.createRegistry(PORTA_REGISTRY);
+            registry = LocateRegistry.createRegistry(PORTA_REGISTRY);// Cria o registry com o nome "QuizRemote" e os clientes já conseguem encontrar a apatir desse norme
             registry.rebind(NOME_SERVICO, quiz);
 
             System.out.println("Servidor do QUIZ no ar.");
@@ -54,7 +38,6 @@ public class ServidorMain {
             System.out.println("  Objeto remoto: porta " + QuizRemoteImpl.PORTA_OBJETO);
             System.out.println("  IP anunciado aos clientes: "
                     + System.getProperty("java.rmi.server.hostname", "(não definido: serve só para testes na mesma máquina)"));
-            // Não há mais nada a fazer: as threads do RMI mantêm o servidor ativo.
 
         } catch (Exception e) {
             System.err.println("Falha ao iniciar o servidor. Se a porta " + PORTA_REGISTRY

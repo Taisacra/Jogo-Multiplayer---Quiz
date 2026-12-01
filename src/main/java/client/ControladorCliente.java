@@ -30,7 +30,7 @@ import java.util.concurrent.Executors;
  * O servidor decide tudo (de quem é a vez, se a resposta está certa, se o tempo acabou). O cliente só
  * mostra o estado e envia as escolhas do jogador. A contagem regressiva daqui é só para exibição.
  */
-public class ControladorCliente implements OuvinteDoJogo {
+public class                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              ControladorCliente implements OuvinteDoJogo {
 
     public static final int SEGUNDOS_POR_PERGUNTA = 15;
     private static final int INTERVALO_PING_MS = 2000;   // o servidor desconecta quem fica 10 s sem sinal

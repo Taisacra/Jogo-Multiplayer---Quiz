@@ -28,8 +28,6 @@ import model.Pergunta;
  * Todos os métodos públicos são synchronized, pois os dois clientes chamam o servidor
  * em threads diferentes.
  *
- * O estado da rodada (as 3 perguntas sorteadas) fica guardado neste serviço, de modo
- * que as classes Partida, Jogador e os DTOs são usados exatamente como estão.
  *
  * CONTROLE DE TEMPO: cada pergunta tem um limite de SEGUNDOS_POR_PERGUNTA. O relógio
  * roda aqui no servidor (o cliente só exibe a contagem) e começa quando o jogador da
@@ -57,12 +55,11 @@ public class PartidaService {
 
 	private static final int PERGUNTAS_POR_RODADA = 3;
 
-	// ---- Controle de tempo ----
-	private static final int SEGUNDOS_POR_PERGUNTA = 15;
-	// Se o jogador da vez nunca abrir a pergunta (ex.: desconectou), esta é a espera máxima
-	private static final int SEGUNDOS_MAXIMO_PARA_ABRIR = 30;
-	// Folga para a latência da rede: uma resposta enviada no limite não é punida
-	private static final long FOLGA_MS = 1000;
+	private static final int SEGUNDOS_POR_PERGUNTA = 15; // Controle do tempo
+
+	private static final int SEGUNDOS_MAXIMO_PARA_ABRIR = 30; // Se o jogador da vez nunca abrir a pergunta (ex.: desconectou), esta é a espera máxima
+
+	private static final long FOLGA_MS = 1000; // Folga para a latência da rede: uma resposta enviada no limite não é punida
 
 	// O "despertador" do servidor: executa tarefas agendadas em uma thread própria
 	private final ScheduledExecutorService relogio = Executors.newSingleThreadScheduledExecutor(r -> {
@@ -75,22 +72,14 @@ public class PartidaService {
 	private final Map<Integer, ScheduledFuture<?>> alarmes = new HashMap<>();
 	private final Map<Integer, Long> prazos = new HashMap<>();
 
-	//Controle de desconexão - sem sinal de vida por mais que isso é considerado desconectado
-	private static final int SEGUNDOS_SEM_SINAL_PARA_DESCONECTAR = 10;
-	// De quanto em quanto tempo o servidor confere os sinais
-	private static final int INTERVALO_VIGIA_SEGUNDOS = 2;
 
-	/** Para cada partida em andamento: jogadorId -> instante (System.nanoTime) do último sinal.
-	 * A partida sai deste mapa quando termina.
-	 */
+	private static final int SEGUNDOS_SEM_SINAL_PARA_DESCONECTAR = 10; //Controle de desconexão - sem sinal de vida por mais que isso é considerado desconectado
+
+	private static final int INTERVALO_VIGIA_SEGUNDOS = 2; // De quanto em quanto tempo o servidor confere os sinais
+
 	private final Map<Integer, Map<Integer, Long>> ultimosSinais = new HashMap<>();
-	// Motivo do fim quando não foi o fim normal (hoje, só desconexão)
-	private final Map<Integer, String> motivosFim = new HashMap<>();
 
-	/**Aviso de eventos
-	 *  O serviço não conhece RMI: só avisa este ouvinte (o servidor), que deve apenas enfileirar o
-	 *  aviso e voltar, pois os avisos são disparados de dentro de blocos synchronized.
-	 */
+	private final Map<Integer, String> motivosFim = new HashMap<>();
 
 	private volatile PartidaListener ouvinte;
 
@@ -102,17 +91,14 @@ public class PartidaService {
 
 	private int proximoIdPartida = 1;
 
-	//Método para limpar os historicos de execucoes anteriores
 	public PartidaService() {
 		historicoDAO.limparTodo();
-		// Liga o vigia de conexões: roda de tempos em tempos na mesma thread do relógio
+		/** Liga o "vigia", uma tarefa que roda a cada 2 s para detectar jogadores desconectados*/
 		relogio.scheduleWithFixedDelay(this::verificarConexoes,
 				INTERVALO_VIGIA_SEGUNDOS, INTERVALO_VIGIA_SEGUNDOS, TimeUnit.SECONDS);
 
 	}
 
-
-	//Método que cria a partida
 	public synchronized Partida criarPartida(String nomeJogador1, String nomeJogador2) throws ErroInternoException {
 		List<Categoria> todas = categoriaDAO.buscarTodas();
 		if (todas.isEmpty()) {
@@ -124,20 +110,19 @@ public class PartidaService {
 		Jogador j1 = new Jogador(1, nomeJogador1);
 		Jogador j2 = new Jogador(2, nomeJogador2);
 
-		//Sorteio para ver quem começa
 		Jogador primeiro = random.nextBoolean() ? j1 : j2;
 
-		//Cria a partida e coloca no Map partidas
 		Partida partida = new Partida(proximoIdPartida++, j1, j2, primeiro, null, 0, false);
 		partidas.put(partida.getIdPartida(), partida);
 
-		//Os dois jogadores começam com um sinal de vida "de agora" (tempo para o cliente iniciar o ping)
+		/**
+		 * Cada cliente manda um ping a cada 2 s, servidor anota a hora do último ping de cada jogador.
+		 * Um vigia confere de tempos em tempos: se um jogador está há mais de 10 s sem ping, considera-o desconectado.*/
 		Map<Integer, Long> sinais = new HashMap<>();
 		sinais.put(j1.getId(), System.nanoTime());
 		sinais.put(j2.getId(), System.nanoTime());
 		ultimosSinais.put(partida.getIdPartida(), sinais);
 
-		//Inicia a primeira rodada e, se ela foi formada, prepara a primeira pergunta
 		boolean rodadaFormada = iniciarRodada(partida);
 		if (rodadaFormada) {
 			prepararPergunta(partida);
@@ -162,7 +147,7 @@ public class PartidaService {
 			throw new PartidaEncerradaException(partidaId);
 		}
 
-		marcarSinal(partidaId, jogadorId); //quem responde está claramente conectado
+		marcarSinal(partidaId, jogadorId);
 
 		Jogador jogador = partida.getJogadorDaVez();
 		if (jogador.getId() != jogadorId) {
@@ -196,7 +181,7 @@ public class PartidaService {
 		partida.setPerguntasRespondidasNaRodada(respondidas);
 
 		if (respondidas < PERGUNTAS_POR_RODADA) {
-			prepararPergunta(partida); //a próxima pergunta só terá relógio quando o jogador a abrir
+			prepararPergunta(partida);
 			return new ResultadoRespostaDTO(true, false, false, false, "Resposta correta!");
 		}
 
@@ -206,14 +191,14 @@ public class PartidaService {
 			jogador.adicionarEstrela(conquistada);
 		}
 
-		//se ele conquistar todas as estrelas
+		//se jogador conquistar todas as estrelas
 		if (jogador.getEstrelasConquistadas().size() >= categorias.size()) {
 			finalizar(partida, jogador);
 			return new ResultadoRespostaDTO(true, true, true, true,
 					"Você conquistou a estrela de " + conquistada.getNome() + " e venceu a partida!");
 		}
 
-		//se nao conquistou todas e continua jogando, em uma nova categoria
+		//Não conquistou todas e continua jogando
 		boolean rodadaFormada = iniciarRodada(partida);
 		if (rodadaFormada) {
 			prepararPergunta(partida);
@@ -313,7 +298,7 @@ public class PartidaService {
 				perguntaAtual(partida).getIdPergunta(), false);
 
 		Jogador adversario = adversario(partida, jogador);
-		partida.setJogadorDaVez(adversario); //muda para o adversario
+		partida.setJogadorDaVez(adversario);
 		boolean rodadaFormada = iniciarRodada(partida);
 
 		if (rodadaFormada) {
@@ -329,14 +314,9 @@ public class PartidaService {
 	}
 
 
-	/**
-	 * A pergunta acabou de ser definida, mas o relógio de 15 segundos só começa quando o
-	 * jogador da vez a abrir (getPerguntaAtual). Enquanto isso, um alarme de segurança
-	 * evita que a partida trave se esse jogador nunca buscar a pergunta.
-	 */
 	private void prepararPergunta(Partida partida) {
 		int id = partida.getIdPartida();
-		cancelarRelogio(id); //também apaga o prazo: sem prazo = pergunta ainda não aberta
+		cancelarRelogio(id);
 
 		int jogadorId = partida.getJogadorDaVez().getId();
 		int perguntaId = perguntaAtual(partida).getIdPergunta();
@@ -348,9 +328,8 @@ public class PartidaService {
 
 
 	/**
-	 * Liga o relógio da pergunta atual: guarda o horário limite e agenda um alarme
-	 * para disparar expirar() quando o tempo acabar. Chamado quando o jogador da vez
-	 * abre a pergunta pela primeira vez (substitui o alarme de segurança).
+	 * Liga o relógio da pergunta atual: guarda o horário limite e agenda um alarmepara disparar expirar() quando o tempo acabar.
+	 * Chamado quando o jogador da vez abre a pergunta pela primeira vez (substitui o alarme de segurança).
 	 */
 	private void iniciarRelogio(Partida partida) {
 		int id = partida.getIdPartida();
@@ -377,8 +356,7 @@ public class PartidaService {
 	}
 
 	/**
-	 * Executado pela thread do relógio quando o alarme toca. Só age se o jogador
-	 * ainda estiver na mesma pergunta: se ele respondeu a tempo, nada acontece.
+	 * Executado pela thread do relógio quando o alarme toca. Só age se o jogador ainda estiver na mesma pergunta.
 	 */
 	private synchronized void expirar(int partidaId, int jogadorId, int perguntaId) {
 		try {
@@ -388,10 +366,9 @@ public class PartidaService {
 			}
 			if (p.getJogadorDaVez().getId() != jogadorId
 					|| perguntaAtual(p).getIdPergunta() != perguntaId) {
-				return; //a resposta chegou a tempo e o jogo já seguiu
+				return;
 			}
-			//Alarme de segurança que tocou no mesmo instante em que o jogador abriu a pergunta:
-			//o relógio real já começou e o prazo ainda não venceu, então não pune
+
 			Long prazo = prazos.get(partidaId);
 			if (prazo != null && System.currentTimeMillis() < prazo) {
 				return;
@@ -399,12 +376,10 @@ public class PartidaService {
 			processarErro(p, p.getJogadorDaVez(), "Tempo esgotado");
 			notificarMudanca(partidaId); //avisa os clientes por callback (se a partida acabou, o aviso de fim já saiu)
 		} catch (Exception e) {
-			// Erros dentro de tarefa agendada são engolidos em silêncio se não forem tratados
 			e.printStackTrace();
 		}
 	}
 
-	//Segundos que faltam para o fim da pergunta atual (calculado pelo servidor)
 	private int segundosRestantes(int partidaId) {
 		Long prazo = prazos.get(partidaId);
 		if (prazo == null) {
@@ -472,13 +447,10 @@ public class PartidaService {
 				}
 			}
 		} catch (Exception e) {
-			// Erros dentro de tarefa agendada são engolidos em silêncio se não forem tratados;
-			// e uma exceção aqui cancelaria as próximas execuções do vigia
 			e.printStackTrace();
 		}
 	}
 
-	//Termina a partida porque um jogador saiu ou parou de responder: o adversário vence
 	private void encerrarPorDesconexao(Partida partida, Jogador quemSaiu) {
 		Jogador vencedor = adversario(partida, quemSaiu);
 		motivosFim.put(partida.getIdPartida(),
@@ -486,7 +458,6 @@ public class PartidaService {
 		finalizar(partida, vencedor);
 	}
 
-	//Devolve o jogador da partida com esse id (1 ou 2); erro se o id não pertence à partida
 	private Jogador jogadorDaPartida(Partida partida, int jogadorId) throws JogadorInvalidoException {
 		if (partida.getJogador1().getId() == jogadorId) {
 			return partida.getJogador1();
@@ -499,14 +470,11 @@ public class PartidaService {
 
 
 	/**
-	 * Método que inicia rodada: sorteia a categoria e monta a rodada com 3 perguntas ineditas
-	 * Se não houver 3 perguntas inéditas, o jogador da vez perde e o outro ganha
+	 * Método que inicia rodada: sorteia a categoria e monta a rodada com 3 perguntas ineditas, se não houver 3 perguntas inéditas, o jogador da vez perde e o outro ganha
 	 */
-
 	private boolean iniciarRodada(Partida partida) {
 		Jogador jogador = partida.getJogadorDaVez();
 
-		//Lista categorias que ainda estao disponiveis
 		List<Categoria> disponiveis = categorias.stream()
 				.filter(c -> !jaConquistou(jogador, c))
 				.collect(Collectors.toList());
@@ -514,7 +482,6 @@ public class PartidaService {
 			throw new IllegalStateException("Jogador sem categorias restantes, mas a partida não terminou.");
 		}
 
-		//Sorteia uma categoria disponivel
 		Categoria sorteada = disponiveis.get(random.nextInt(disponiveis.size()));
 		List<Pergunta> perguntas = perguntaDAO.buscarIneditasPorCategoria(sorteada.getIdCategoria(), partida.getIdPartida(), jogador.getId(), PERGUNTAS_POR_RODADA);
 
@@ -532,17 +499,17 @@ public class PartidaService {
 	}
 
 
-	//Método que finaliza a partida
+	/**
+	 * Método que finaliza a partida*/
 	private void finalizar(Partida partida, Jogador vencedor) {
 		partida.setFinalizada(true);
 		vencedores.put(partida.getIdPartida(), vencedor);
 		perguntasDaRodada.remove(partida.getIdPartida());
 		cancelarRelogio(partida.getIdPartida()); //partida acabou: desarma o alarme
-		ultimosSinais.remove(partida.getIdPartida()); //e para de vigiar a conexão dos jogadores
+		ultimosSinais.remove(partida.getIdPartida()); //para de vigiar a conexão dos jogadores
 		avisarFim(partida.getIdPartida());
 	}
 
-	//Método que pega as 3 perguntas dessa partida
 	private Pergunta perguntaAtual(Partida partida) {
 		List<Pergunta> rodada = perguntasDaRodada.get(partida.getIdPartida());
 		return rodada.get(partida.getPerguntasRespondidasNaRodada());
@@ -556,12 +523,12 @@ public class PartidaService {
 		return p;
 	}
 
-	//método que muda para o outro jogador - se for jogador1, muda para jogador 2, vice-versa
+	/**
+	 * Método que muda para o outro jogador - se for jogador1, muda para jogador 2, vice-versa*/
 	private Jogador adversario(Partida partida, Jogador jogador) {
 		return partida.getJogador1().getId() == jogador.getId() ? partida.getJogador2() : partida.getJogador1();
 	}
 
-	// Compara pelo id da categoria.
 	private boolean jaConquistou(Jogador jogador, Categoria categoria) {
 		return jogador.getEstrelasConquistadas().stream()
 				.anyMatch(c -> c.getIdCategoria() == categoria.getIdCategoria());

@@ -22,15 +22,11 @@ import service.PartidaService;
 /**
  * Objeto remoto do jogo: é a "porta de entrada" que os clientes enxergam pela rede.
  *
- * Ela faz três coisas:
- *  1. controla a fila de entrada (pareia o 1º e o 2º jogador numa partida);
- *  2. repassa as demais chamadas ao PartidaService, que concentra as regras e o relógio.
- *	3. avisa os clientes por Callback quando algo muda - implementa o partidaListener
+ *extends UnicastRemoteObject: Torna o objeto exportável: abre o socket e escuta chamadas.
+ *implements QuizRemote: Cumpre o contrato remoto: os métodos que o cliente enxerga.
+ * implements PartidaListener: Ela também escuta eventos do PartidaService (placar mudou, partida acabou) para poder avisar os clientes.
  *
  *
- * ATENÇÃO: o PartidaService é criado aqui (campo "service"), e o construtor dele limpa o
- * histórico no banco. Por isso o banco precisa estar inicializado ANTES de criar esta classe
- * (ConexaoH2.inicializarBanco() no ServidorMain).
  */
 
 public class QuizRemoteImpl extends UnicastRemoteObject implements QuizRemote, PartidaListener{
@@ -40,10 +36,9 @@ public class QuizRemoteImpl extends UnicastRemoteObject implements QuizRemote, P
     //Porta fixa do objeto remoto
     public static final int PORTA_OBJETO = 1100;
 
-    private final PartidaService service = new PartidaService();
+    private final PartidaService service = new PartidaService(); //Regras do jogo
 
-    //Fila de entrada
-
+    //Guarda o 1º jogador enquanto aguarda o 2º.
     private static final class Espera{
         final String nome;
         final ClienteCallback callback;
@@ -58,15 +53,16 @@ public class QuizRemoteImpl extends UnicastRemoteObject implements QuizRemote, P
     //Nome do 1o jogador -- null se ninguem espera
     private Espera espera;
 
-    //Callbacks das partidas em andamento: partidaId -> (jogadorId -> callback do cliente)
+    /**Callbacks é um Stub do cliente ClienteCallbackImpl
+    o Stub guarda : IP da máquina do cliente; Porta 1101; Identificador do objeto (gerado pelo RMI)*/
     private final transient Map<Integer, Map<Integer, ClienteCallback>> callbacks = new ConcurrentHashMap<>();
 
-    // Uma thread por partida, para os avisos saírem na ordem e um cliente lento não atrasar as outras partidas
+    //Uma thread por partida para enviar os avisos.
     private final transient Map<Integer, ExecutorService> notificadores = new ConcurrentHashMap<>();
 
     public QuizRemoteImpl() throws RemoteException{
-        super(PORTA_OBJETO);
-        service.setOuvinte(this);
+        super(PORTA_OBJETO); // exporta na porta 1100
+        service.setOuvinte(this); // o service avisa quando algo acontecere quem decide como avisar ao cliente é a classe QuizRemoteImpl
     }
 
     //Entrada: 
@@ -91,7 +87,7 @@ public class QuizRemoteImpl extends UnicastRemoteObject implements QuizRemote, P
                 if (espera == null) {
                     // Ninguém esperando: este jogador é o 1º. O aviso de início chegará por callback.
                     espera = novo;
-                    return new EntradaDTO(0, 1, false); // partidaId 0 = ainda não existe partida
+                    return new EntradaDTO(0, 1, false);
                 }
                 primeiro = espera; // retira o 1º da fila
                 espera = null;
@@ -170,7 +166,7 @@ public class QuizRemoteImpl extends UnicastRemoteObject implements QuizRemote, P
         return proteger(() -> service.getMotivoFim(partidaId));
     }
 
-    //Tratador central de erros (faz o papel do @ControllerAdvice)
+    //Tratador central de erros toda chamada retmota passa por ele
 
     /** Uma chamada ao service que devolve um valor e pode lançar erro de regra do jogo. */
     @FunctionalInterface
@@ -210,7 +206,7 @@ public class QuizRemoteImpl extends UnicastRemoteObject implements QuizRemote, P
         });
     }
 
-    //Eventos do Service
+    //Eventos do Service callbacks
     //Chamados de DENTRO do bloqueio do service: só enfileiram e voltam na hora.
 
     @Override
@@ -224,7 +220,6 @@ public class QuizRemoteImpl extends UnicastRemoteObject implements QuizRemote, P
 
     @Override
     public void partidaEncerrada(int partidaId) {
-        // remove o executor do mapa: depois do aviso de fim, a thread da partida é encerrada
         ExecutorService executor = notificadores.remove(partidaId);
         if (executor == null) {
             return; // nenhum cliente foi registrado (ex.: a partida terminou ao ser criada)
@@ -237,7 +232,9 @@ public class QuizRemoteImpl extends UnicastRemoteObject implements QuizRemote, P
         }
     }
 
-    //avisos aos clientes (threads por partida)
+    /***
+     * Manda partidaIniciada aos dois, depois o 1º placar.
+     */
 
     private void avisarInicio(int partidaId) {
         Map<Integer, ClienteCallback> daPartida = callbacks.get(partidaId);
@@ -253,6 +250,10 @@ public class QuizRemoteImpl extends UnicastRemoteObject implements QuizRemote, P
         }
         enviarPlacar(partidaId);
     }
+
+    /***
+     * Busca o placar no service e manda a ambos.
+     */
 
     private void enviarPlacar(int partidaId) {
         Map<Integer, ClienteCallback> daPartida = callbacks.get(partidaId);
@@ -275,6 +276,9 @@ public class QuizRemoteImpl extends UnicastRemoteObject implements QuizRemote, P
         }
     }
 
+    /**
+     * Manda partidaEncerrada (com placar final, vencedor e motivo) e remove os callbacks da partida.
+     */
     private void enviarFim(int partidaId) {
         Map<Integer, ClienteCallback> daPartida = callbacks.remove(partidaId);
         if (daPartida == null) {
@@ -303,8 +307,8 @@ public class QuizRemoteImpl extends UnicastRemoteObject implements QuizRemote, P
     }
 
     /**
-     * Um cliente não atendeu a chamada do servidor: ele caiu. Tira o callback dele (para não esperar
-     * de novo) e encerra a partida, dando a vitória ao adversário.
+     * Se um cliente não atende (RemoteException), considera-o desconectado,
+     * remove o callback e chama sairDaPartida, dando a vitória ao adversário.
      */
     private void falhaNoCallback(int partidaId, int jogadorId) {
         Map<Integer, ClienteCallback> daPartida = callbacks.get(partidaId);

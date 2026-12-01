@@ -21,8 +21,7 @@ import java.rmi.server.UnicastRemoteObject;
 public class ClienteCallbackImpl extends UnicastRemoteObject implements ClienteCallback {
 
     private static final long serialVersionUID = 1L;
-
-    /** Porta do callback (figura 1 do relatório). */
+    
     public static final int PORTA_PADRAO = 1101;
 
     private final transient OuvinteDoJogo ouvinte;
@@ -32,7 +31,7 @@ public class ClienteCallbackImpl extends UnicastRemoteObject implements ClienteC
     }
 
     public ClienteCallbackImpl(int porta, OuvinteDoJogo ouvinte) throws RemoteException {
-        super(porta); // exporta o objeto nesta porta
+        super(porta);
         this.ouvinte = ouvinte;
     }
 
@@ -56,8 +55,8 @@ public class ClienteCallbackImpl extends UnicastRemoteObject implements ClienteC
         SwingUtilities.invokeLater(() -> ouvinte.partidaEncerrada(partidaId, placarFinal, vencedor, motivo));
     }
 
+    // Basta a chamada chegar para provar que o cliente está vivo
     @Override
     public void verificarConexao() {
-        // Propositalmente vazio e imediato: basta a chamada chegar para provar que o cliente está vivo
     }
 }
